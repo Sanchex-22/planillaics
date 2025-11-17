@@ -151,7 +151,7 @@ interface PayrollProviderProps {
   children: React.ReactNode;
   initialUser: User | null;
   initialCompanies: Company[];
-  currentCompanyId: string; // La compañía activa de la URL
+  currentCompanyId: string | null; // La compañía activa de la URL
 }
 
 export const PayrollProvider: React.FC<PayrollProviderProps> = ({

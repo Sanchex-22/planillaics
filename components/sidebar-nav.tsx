@@ -96,7 +96,7 @@ export function SidebarNav() {
 
   // Obtenemos 'currentUser' (de nuestra DB) y 'currentCompanyId' de usePayroll
   const { currentUser, isHydrated, currentCompanyId } = usePayroll()
-
+  console.log(currentCompanyId, currentUser)
   const visibleNavItems = navItems.filter((item) => {
     if (!currentUser) return false
     return item.roles.includes(currentUser.rol)

@@ -1,21 +1,13 @@
-// File: components/company-dialog.tsx (Corregido)
-
-"use client"
+"use client";
 
 import { useForm } from "react-hook-form"
 import { zodResolver } from "@hookform/resolvers/zod"
 import * as z from "zod"
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogClose } from "@/components/ui/dialog"
-import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from "@/components/ui/form"
-import { Input } from "@/components/ui/input"
-import { Button } from "@/components/ui/button"
+import { useToast } from "@/components/ui/use-toast"
+import { useRouter } from "next/navigation"
 import { Company } from "@/lib/types"
 import { usePayroll } from "@/lib/payroll-context"
-import { Switch } from "@/components/ui/switch"
-import { Label } from "@/components/ui/label"
-import { useState, useEffect } from "react"
-import { Spinner } from "./ui/spinner"
-import { useToast } from "@/components/ui/use-toast"
+import { useState, useEffect, useRef } from "react"
 
 // Esquema de validación
 const companySchema = z.object({
@@ -30,11 +22,23 @@ const companySchema = z.object({
 
 type CompanyFormValues = z.infer<typeof companySchema>
 
+const EMPTY_VALUES: CompanyFormValues = {
+  nombre: "",
+  ruc: "",
+  direccion: "",
+  telefono: "",
+  email: "",
+  representanteLegal: "",
+  activo: true,
+}
+
 interface CompanyDialogProps {
   isOpen: boolean
-  setIsOpen: (isOpen: boolean) => void
+  setIsOpen: (open: boolean) => void
   companyToEdit: Company | null
   setCompanyToEdit: (company: Company | null) => void
+  onSuccessRedirect?: string
+  allowClose?: boolean
 }
 
 export default function CompanyDialog({
@@ -42,48 +46,86 @@ export default function CompanyDialog({
   setIsOpen,
   companyToEdit,
   setCompanyToEdit,
+  onSuccessRedirect,
+  allowClose = true,
 }: CompanyDialogProps) {
-  const { addCompany, updateCompany } = usePayroll()
-  const [isSubmitting, setIsSubmitting] = useState(false)
-  const { toast } = useToast()
 
-  const form = useForm<CompanyFormValues>({
+  const { addCompany, updateCompany } = usePayroll()
+  const { toast } = useToast()
+  const router = useRouter()
+  const [isSubmitting, setIsSubmitting] = useState(false)
+  const modalRef = useRef<HTMLDivElement | null>(null)
+
+  const {
+    register,
+    handleSubmit,
+    reset,
+    formState: { errors },
+  } = useForm<CompanyFormValues>({
     resolver: zodResolver(companySchema),
-    defaultValues: {},
+    defaultValues: EMPTY_VALUES,
   })
 
+  // Resetear el formulario cuando se abre el modal
   useEffect(() => {
-    if (companyToEdit) {
-      form.reset(companyToEdit)
-    } else {
-      form.reset()
+    if (isOpen) {
+      reset(companyToEdit ?? EMPTY_VALUES)
     }
-  }, [companyToEdit, form])
+  }, [isOpen, companyToEdit, reset])
 
-  const onSubmit = async (values: CompanyFormValues) => {
-    setIsSubmitting(true)
-    try {
-      if (companyToEdit) {
-        await updateCompany(companyToEdit.id, values)
-        toast({
-          title: "Empresa Actualizada",
-          description: "Los cambios se han guardado correctamente.",
-        })
-      } else {
-        await addCompany(values)
-        toast({
-          title: "Empresa Creada",
-          description: `La empresa ${values.nombre} ha sido creada.`,
-        })
+  // Cerrar modal al presionar Escape
+  useEffect(() => {
+    const handleEscape = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && allowClose) {
+        handleClose()
       }
-      form.reset()
+    }
+    
+    if (isOpen) {
+      document.addEventListener('keydown', handleEscape)
+      return () => document.removeEventListener('keydown', handleEscape)
+    }
+  }, [isOpen, allowClose])
+
+  const handleClose = () => {
+    if (allowClose && !isSubmitting) {
       setCompanyToEdit(null)
       setIsOpen(false)
-    } catch (error: any) {
-      console.error("Error saving company:", error)
+      reset(EMPTY_VALUES)
+    }
+  }
+
+  // Cerrar al hacer clic fuera del modal
+  const handleBackdropClick = (e: React.MouseEvent) => {
+    if (e.target === e.currentTarget && allowClose && !isSubmitting) {
+      handleClose()
+    }
+  }
+
+  async function onSubmit(values: CompanyFormValues) {
+    try {
+      setIsSubmitting(true)
+
+      if (companyToEdit) {
+        await updateCompany(companyToEdit.id, values)
+        toast({ title: "✓ Empresa actualizada exitosamente" })
+      } else {
+        await addCompany(values)
+        toast({ title: "✓ Empresa creada exitosamente" })
+      }
+
+      setCompanyToEdit(null)
+      setIsOpen(false)
+      reset(EMPTY_VALUES)
+
+      if (onSuccessRedirect) {
+        router.push(onSuccessRedirect)
+      }
+    } catch (err: any) {
+      console.error('Error al guardar empresa:', err)
       toast({
-        title: "Error al Guardar",
-        description: error.message || "Ocurrió un error inesperado.",
+        title: "Error al guardar",
+        description: err?.message ?? "Ocurrió un error inesperado.",
         variant: "destructive",
       })
     } finally {
@@ -91,99 +133,166 @@ export default function CompanyDialog({
     }
   }
 
+  if (!isOpen) return null
+
   return (
-    <Dialog
-      open={isOpen}
-      onOpenChange={(open) => {
-        setIsOpen(open)
-        if (!open) {
-          setCompanyToEdit(null)
-          form.reset()
-        }
-      }}
+    <div 
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm"
+      onClick={handleBackdropClick}
     >
-      <DialogContent className="sm:max-w-[500px]">
-        <DialogHeader>
-          <DialogTitle>{companyToEdit ? "Editar Empresa" : "Nueva Empresa"}</DialogTitle>
-        </DialogHeader>
+      <div
+        ref={modalRef}
+        className="bg-white rounded-lg shadow-2xl w-full max-w-lg mx-4 p-6 max-h-[90vh] overflow-y-auto"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-center justify-between mb-4">
+          <h2 className="text-xl font-semibold text-gray-900">
+            {companyToEdit ? "Editar Empresa" : "Nueva Empresa"}
+          </h2>
+          {allowClose && (
+            <button
+              type="button"
+              onClick={handleClose}
+              className="text-gray-400 hover:text-gray-600 transition-colors"
+              disabled={isSubmitting}
+            >
+              <svg className="w-6 h-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
+              </svg>
+            </button>
+          )}
+        </div>
 
-        <Form {...form}>
-          <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-4">
-            <FormField
-              control={form.control}
-              name="nombre"
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>Nombre *</FormLabel>
-                  <FormControl>
-                    <Input placeholder="Mi Compañía S.A." {...field} />
-                  </FormControl>
-                  <FormMessage />
-                </FormItem>
-              )}
+        <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
+
+          {/* Nombre */}
+          <div>
+            <label className="block text-sm font-medium text-gray-700 mb-1">
+              Nombre <span className="text-red-500">*</span>
+            </label>
+            <input 
+              {...register("nombre")} 
+              className="w-full border border-gray-300 rounded-md px-3 py-2 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent disabled:bg-gray-100"
+              placeholder="Mi Compañía S.A."
+              disabled={isSubmitting}
             />
+            {errors.nombre && (
+              <p className="text-red-500 text-sm mt-1">{errors.nombre.message}</p>
+            )}
+          </div>
 
-            <FormField
-              control={form.control}
-              name="ruc"
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>RUC/Dígito *</FormLabel>
-                  <FormControl>
-                    <Input placeholder="000-0-000000" {...field} />
-                  </FormControl>
-                  <FormMessage />
-                </FormItem>
-              )}
+          {/* RUC */}
+          <div>
+            <label className="block text-sm font-medium text-gray-700 mb-1">
+              RUC/Dígito <span className="text-red-500">*</span>
+            </label>
+            <input 
+              {...register("ruc")} 
+              className="w-full border border-gray-300 rounded-md px-3 py-2 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent disabled:bg-gray-100"
+              placeholder="000-0-000000"
+              disabled={isSubmitting}
             />
+            {errors.ruc && (
+              <p className="text-red-500 text-sm mt-1">{errors.ruc.message}</p>
+            )}
+          </div>
 
-            <FormField
-              control={form.control}
-              name="representanteLegal"
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>Representante Legal</FormLabel>
-                  <FormControl>
-                    <Input placeholder="John Doe" {...field} />
-                  </FormControl>
-                  <FormMessage />
-                </FormItem>
-              )}
+          {/* Dirección */}
+          <div>
+            <label className="block text-sm font-medium text-gray-700 mb-1">
+              Dirección
+            </label>
+            <input 
+              {...register("direccion")} 
+              className="w-full border border-gray-300 rounded-md px-3 py-2 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent disabled:bg-gray-100"
+              placeholder="Calle Principal, Ciudad"
+              disabled={isSubmitting}
             />
+          </div>
 
-            <div className="flex items-center space-x-2 pt-2">
-              <FormField
-                control={form.control}
-                name="activo"
-                render={({ field }) => (
-                  <FormItem>
-                    <FormControl>
-                      <Switch
-                        id="activo"
-                        checked={field.value}
-                        onCheckedChange={field.onChange}
-                      />
-                    </FormControl>
-                  </FormItem>
-                )}
-              />
-              <Label htmlFor="activo">Activa</Label>
-            </div>
+          {/* Teléfono */}
+          <div>
+            <label className="block text-sm font-medium text-gray-700 mb-1">
+              Teléfono
+            </label>
+            <input 
+              {...register("telefono")} 
+              className="w-full border border-gray-300 rounded-md px-3 py-2 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent disabled:bg-gray-100"
+              placeholder="+507 6xx-xxxx"
+              disabled={isSubmitting}
+            />
+          </div>
 
-            <DialogFooter className="mt-6">
-              <DialogClose asChild>
-                <Button type="button" variant="outline" disabled={isSubmitting}>
-                  Cancelar
-                </Button>
-              </DialogClose>
-              <Button type="submit" disabled={isSubmitting}>
-                {isSubmitting ? <Spinner className="w-4 h-4 mr-2" /> : null}
-                {companyToEdit ? "Guardar Cambios" : "Crear Empresa"}
-              </Button>
-            </DialogFooter>
-          </form>
-        </Form>
-      </DialogContent>
-    </Dialog>
+          {/* Email */}
+          <div>
+            <label className="block text-sm font-medium text-gray-700 mb-1">
+              Email
+            </label>
+            <input 
+              {...register("email")} 
+              type="email"
+              className="w-full border border-gray-300 rounded-md px-3 py-2 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent disabled:bg-gray-100"
+              placeholder="correo@empresa.com"
+              disabled={isSubmitting}
+            />
+            {errors.email && (
+              <p className="text-red-500 text-sm mt-1">{errors.email.message}</p>
+            )}
+          </div>
+
+          {/* Representante Legal */}
+          <div>
+            <label className="block text-sm font-medium text-gray-700 mb-1">
+              Representante Legal
+            </label>
+            <input 
+              {...register("representanteLegal")} 
+              className="w-full border border-gray-300 rounded-md px-3 py-2 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent disabled:bg-gray-100"
+              placeholder="Nombre del representante"
+              disabled={isSubmitting}
+            />
+          </div>
+
+          {/* Empresa Activa */}
+          <div className="flex items-center justify-between border border-gray-300 rounded-md p-3 bg-gray-50">
+            <span className="text-sm font-medium text-gray-700">Empresa activa</span>
+            <input 
+              type="checkbox" 
+              {...register("activo")}
+              className="w-5 h-5 text-blue-600 border-gray-300 rounded focus:ring-blue-500 cursor-pointer disabled:cursor-not-allowed"
+              disabled={isSubmitting}
+            />
+          </div>
+
+          {/* Botones */}
+          <div className="flex justify-end gap-3 pt-4 border-t">
+            {allowClose && (
+              <button 
+                type="button" 
+                onClick={handleClose}
+                disabled={isSubmitting}
+                className="px-4 py-2 border border-gray-300 rounded-md text-gray-700 bg-white hover:bg-gray-50 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+              >
+                Cancelar
+              </button>
+            )}
+            <button 
+              type="submit" 
+              disabled={isSubmitting}
+              className="px-4 py-2 bg-blue-600 text-white rounded-md hover:bg-blue-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
+            >
+              {isSubmitting && (
+                <svg className="animate-spin h-4 w-4" viewBox="0 0 24 24">
+                  <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" fill="none" />
+                  <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z" />
+                </svg>
+              )}
+              {isSubmitting ? "Guardando..." : "Guardar"}
+            </button>
+          </div>
+
+        </form>
+      </div>
+    </div>
   )
 }

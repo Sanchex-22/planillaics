@@ -1,20 +1,20 @@
-// Contenido para: app/api/webhooks/clerk/route.ts
+// Ruta: app/api/webhooks/clerk/route.ts
+// --- CÓDIGO CORREGIDO ---
 
 import { Webhook } from 'svix'
 import { headers } from 'next/headers'
-// Ajusta esta ruta a donde tengas tu cliente Prisma (probablemente @/lib/db/db)
 import { db } from '@/lib/db/db' 
-import { clerkClient, WebhookEvent } from '@clerk/nextjs/server'
+// Importamos 'clerkClient' (cliente del servidor) desde Clerk para operaciones de usuario
+import { clerkClient, WebhookEvent } from '@clerk/nextjs/server' 
 
 export async function POST(req: Request) {
-  // 1. Obtener el secreto del Webhook desde tus variables de entorno (.env.local)
   const WEBHOOK_SECRET = process.env.CLERK_WEBHOOK_SECRET
 
   if (!WEBHOOK_SECRET) {
     throw new Error('Por favor añade CLERK_WEBHOOK_SECRET a tu .env')
   }
 
-  // 2. Validar la firma del Webhook
+  // 2. Validar la firma
   const headerPayload = headers()
   const svix_id = (await headerPayload).get("svix-id")
   const svix_timestamp = (await headerPayload).get("svix-timestamp")
@@ -49,33 +49,34 @@ export async function POST(req: Request) {
   if (eventType === 'user.created') {
     const { id, email_addresses, first_name, last_name, image_url } = evt.data
     
-    // Asigna un rol por defecto. 
-    // Puedes cambiar esto a 'admin' o lo que necesites.
-    const defaultRole = 'user'
-
     try {
-      // 4a. Crear el usuario en tu base de datos Prisma
+      // 4a. Lógica de Superadmin
+      const userCount = await db.user.count();
+      const userRole = userCount === 0 ? 'super_admin' : 'user';
+
+      // 4b. Crear el usuario en tu base de datos Prisma
       await db.user.create({
         data: {
-          clerkId: id, //
+          clerkId: id,
           email: email_addresses[0].email_address,
           nombre: `${first_name || ''} ${last_name || ''}`.trim() || 'Usuario Nuevo',
-          image: image_url, //
-          rol: defaultRole, //
+          image: image_url,
+          rol: userRole, 
         },
       })
       
-      console.log(`Usuario ${id} creado en Prisma con rol: ${defaultRole}`)
+      console.log(`Usuario ${id} creado en Prisma con rol: ${userRole}`)
 
-      // 4b. ¡AQUÍ ES DONDE SE GUARDA EL ROL EN CLERK!
-      // Sincroniza el rol de tu DB con los metadatos de Clerk
-      await clerkClient.users.updateUserMetadata(id, {
+      // 4c. Sincroniza el rol con los metadatos de Clerk
+      // Usamos el cliente de servidor 'clerkClient' para actualizar metadata pública
+      const clerk = await clerkClient()
+      await clerk.users.updateUser(id, {
         publicMetadata: {
-          role: defaultRole 
+          role: userRole
         }
       })
       
-      console.log(`Metadatos de Clerk actualizados para ${id} con rol: ${defaultRole}`)
+      console.log(`Metadatos de Clerk actualizados para ${id} con rol: ${userRole}`)
 
     } catch (e) {
        console.error('Error creando usuario en DB o actualizando Clerk:', e)
@@ -83,8 +84,5 @@ export async function POST(req: Request) {
     }
   }
   
-  // (Opcional pero recomendado: maneja actualizaciones y borrados)
-  // ...
-
   return new Response('Webhook procesado', { status: 200 })
 }

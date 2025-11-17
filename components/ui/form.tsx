@@ -1,167 +1,182 @@
-'use client'
+"use client"
 
-import * as React from 'react'
-import * as LabelPrimitive from '@radix-ui/react-label'
-import { Slot } from '@radix-ui/react-slot'
+import { useForm, Controller } from "react-hook-form"
+import { zodResolver } from "@hookform/resolvers/zod"
+import * as z from "zod"
+import { useState, useEffect } from "react"
+import { useToast } from "@/components/ui/use-toast"
+import { useRouter } from "next/navigation"
+
 import {
-  Controller,
-  FormProvider,
-  useFormContext,
-  useFormState,
-  type ControllerProps,
-  type FieldPath,
-  type FieldValues,
-} from 'react-hook-form'
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogFooter,
+  DialogClose,
+} from "@/components/ui/dialog"
 
-import { cn } from '@/lib/utils'
-import { Label } from '@/components/ui/label'
+import { Input } from "@/components/ui/input"
+import { Button } from "@/components/ui/button"
+import { Switch } from "@/components/ui/switch"
+import { Company } from "@/lib/types"
+import { usePayroll } from "@/lib/payroll-context"
 
-const Form = FormProvider
+const companySchema = z.object({
+  nombre: z.string().min(2, { message: "El nombre es requerido." }),
+  ruc: z.string().min(5, { message: "El RUC es requerido." }),
+  direccion: z.string().optional(),
+  telefono: z.string().optional(),
+  email: z.string().email("Email inválido.").optional().or(z.literal("")),
+  representanteLegal: z.string().optional(),
+  activo: z.boolean().default(true),
+})
 
-type FormFieldContextValue<
-  TFieldValues extends FieldValues = FieldValues,
-  TName extends FieldPath<TFieldValues> = FieldPath<TFieldValues>,
-> = {
-  name: TName
+type CompanyFormValues = z.infer<typeof companySchema>
+
+const EMPTY_VALUES: CompanyFormValues = {
+  nombre: "",
+  ruc: "",
+  direccion: "",
+  telefono: "",
+  email: "",
+  representanteLegal: "",
+  activo: true,
 }
 
-const FormFieldContext = React.createContext<FormFieldContextValue>(
-  {} as FormFieldContextValue,
-)
-
-const FormField = <
-  TFieldValues extends FieldValues = FieldValues,
-  TName extends FieldPath<TFieldValues> = FieldPath<TFieldValues>,
->({
-  ...props
-}: ControllerProps<TFieldValues, TName>) => {
-  return (
-    <FormFieldContext.Provider value={{ name: props.name }}>
-      <Controller {...props} />
-    </FormFieldContext.Provider>
-  )
+interface CompanyDialogProps {
+  isOpen: boolean
+  setIsOpen: (open: boolean) => void
+  companyToEdit: Company | null
+  setCompanyToEdit: (company: Company | null) => void
+  onSuccessRedirect?: string
+  allowClose?: boolean
 }
 
-const useFormField = () => {
-  const fieldContext = React.useContext(FormFieldContext)
-  const itemContext = React.useContext(FormItemContext)
-  const { getFieldState } = useFormContext()
-  const formState = useFormState({ name: fieldContext.name })
-  const fieldState = getFieldState(fieldContext.name, formState)
+export default function CompanyDialog({
+  isOpen,
+  setIsOpen,
+  companyToEdit,
+  setCompanyToEdit,
+  onSuccessRedirect,
+  allowClose = true,
+}: CompanyDialogProps) {
 
-  if (!fieldContext) {
-    throw new Error('useFormField should be used within <FormField>')
-  }
+  const { addCompany, updateCompany } = usePayroll()
+  const [isSubmitting, setIsSubmitting] = useState(false)
+  const { toast } = useToast()
+  const router = useRouter()
 
-  const { id } = itemContext
+  const form = useForm<CompanyFormValues>({
+    resolver: zodResolver(companySchema),
+    defaultValues: EMPTY_VALUES,
+  })
 
-  return {
-    id,
-    name: fieldContext.name,
-    formItemId: `${id}-form-item`,
-    formDescriptionId: `${id}-form-item-description`,
-    formMessageId: `${id}-form-item-message`,
-    ...fieldState,
-  }
-}
+  /** Cargar datos al abrir el modal */
+  useEffect(() => {
+    if (!isOpen) return
 
-type FormItemContextValue = {
-  id: string
-}
+    form.reset(companyToEdit ?? EMPTY_VALUES)
+  }, [isOpen, companyToEdit, form])
 
-const FormItemContext = React.createContext<FormItemContextValue>(
-  {} as FormItemContextValue,
-)
+  async function onSubmit(values: CompanyFormValues) {
+    if (isSubmitting) return
 
-function FormItem({ className, ...props }: React.ComponentProps<'div'>) {
-  const id = React.useId()
+    setIsSubmitting(true)
 
-  return (
-    <FormItemContext.Provider value={{ id }}>
-      <div
-        data-slot="form-item"
-        className={cn('grid gap-2', className)}
-        {...props}
-      />
-    </FormItemContext.Provider>
-  )
-}
-
-function FormLabel({
-  className,
-  ...props
-}: React.ComponentProps<typeof LabelPrimitive.Root>) {
-  const { error, formItemId } = useFormField()
-
-  return (
-    <Label
-      data-slot="form-label"
-      data-error={!!error}
-      className={cn('data-[error=true]:text-destructive', className)}
-      htmlFor={formItemId}
-      {...props}
-    />
-  )
-}
-
-function FormControl({ ...props }: React.ComponentProps<typeof Slot>) {
-  const { error, formItemId, formDescriptionId, formMessageId } = useFormField()
-
-  return (
-    <Slot
-      data-slot="form-control"
-      id={formItemId}
-      aria-describedby={
-        !error
-          ? `${formDescriptionId}`
-          : `${formDescriptionId} ${formMessageId}`
+    try {
+      if (companyToEdit) {
+        await updateCompany(companyToEdit.id, values)
+        toast({ title: "Empresa actualizada" })
+      } else {
+        await addCompany(values)
+        toast({ title: "Empresa creada" })
       }
-      aria-invalid={!!error}
-      {...props}
-    />
-  )
-}
 
-function FormDescription({ className, ...props }: React.ComponentProps<'p'>) {
-  const { formDescriptionId } = useFormField()
+      setCompanyToEdit(null)
+      setIsOpen(false)
 
-  return (
-    <p
-      data-slot="form-description"
-      id={formDescriptionId}
-      className={cn('text-muted-foreground text-sm', className)}
-      {...props}
-    />
-  )
-}
+      if (onSuccessRedirect) router.push(onSuccessRedirect)
 
-function FormMessage({ className, ...props }: React.ComponentProps<'p'>) {
-  const { error, formMessageId } = useFormField()
-  const body = error ? String(error?.message ?? '') : props.children
-
-  if (!body) {
-    return null
+    } catch (error: any) {
+      console.error("Error saving company:", error)
+      toast({
+        title: "Error al Guardar",
+        description: error.message || "Ocurrió un error inesperado.",
+        variant: "destructive",
+      })
+    } finally {
+      setIsSubmitting(false)
+    }
   }
 
   return (
-    <p
-      data-slot="form-message"
-      id={formMessageId}
-      className={cn('text-destructive text-sm', className)}
-      {...props}
+    <Dialog
+      open={isOpen}
+      onOpenChange={(open) => {
+        if (!allowClose && !open) return
+        setIsOpen(open)
+        if (!open) setCompanyToEdit(null)
+      }}
     >
-      {body}
-    </p>
-  )
-}
+      <DialogContent className="sm:max-w-[500px]">
+        <DialogHeader>
+          <DialogTitle>{companyToEdit ? "Editar Empresa" : "Nueva Empresa"}</DialogTitle>
+        </DialogHeader>
 
-export {
-  useFormField,
-  Form,
-  FormItem,
-  FormLabel,
-  FormControl,
-  FormDescription,
-  FormMessage,
-  FormField,
+        <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-4">
+          
+          <div>
+            <label className="block text-sm font-medium">Nombre *</label>
+            <Input placeholder="Mi Compañía S.A." {...form.register("nombre")} />
+            {form.formState.errors.nombre && (
+              <p className="mt-1 text-sm text-destructive">{String(form.formState.errors.nombre?.message)}</p>
+            )}
+          </div>
+
+          <div>
+            <label className="block text-sm font-medium">RUC/Dígito *</label>
+            <Input placeholder="000-0-000000" {...form.register("ruc")} />
+            {form.formState.errors.ruc && (
+              <p className="mt-1 text-sm text-destructive">{String(form.formState.errors.ruc?.message)}</p>
+            )}
+          </div>
+
+          <div>
+            <label className="block text-sm font-medium">Representante Legal</label>
+            <Input placeholder="John Doe" {...form.register("representanteLegal")} />
+            {form.formState.errors.representanteLegal && (
+              <p className="mt-1 text-sm text-destructive">{String(form.formState.errors.representanteLegal?.message)}</p>
+            )}
+          </div>
+
+          <div className="flex flex-row items-center justify-between rounded-lg border p-3 shadow-sm">
+            <label className="text-sm font-medium">Activa</label>
+            <Controller
+              control={form.control}
+              name="activo"
+              render={({ field }) => (
+                <Switch checked={field.value} onCheckedChange={field.onChange} />
+              )}
+            />
+          </div>
+
+          <DialogFooter className="mt-6">
+            {allowClose && (
+              <DialogClose asChild>
+                <Button type="button" variant="outline" disabled={isSubmitting}>
+                  Cancelar
+                </Button>
+              </DialogClose>
+            )}
+
+            <Button type="submit" disabled={isSubmitting}>
+              {isSubmitting && <span className="mr-2 animate-spin">⏳</span>}
+              {companyToEdit ? "Guardar Cambios" : "Crear Empresa"}
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  )
 }
